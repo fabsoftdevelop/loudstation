@@ -67,6 +67,10 @@ struct AutoFixPolicy {
         case fixed
         // The display was switched off and on and is still silent.
         case stillSilent
+        // The display was repaired, but the check afterwards could not run. Not a failure, since
+        // nothing shows it failed, but it counts against the limit, and the display must be found
+        // silent afresh, twice, before another fix.
+        case unverified
         // Nothing was switched off (a guard, the lock, an unidentifiable screen); not a failure.
         case notAttempted
     }
@@ -191,6 +195,9 @@ struct AutoFixPolicy {
             lastSilent[uid] = nil
         case .stillSilent:
             if fixInProgressIsAutomatic { failedFixes[uid, default: 0] += 1 }
+        case .unverified:
+            silentSince[uid] = nil
+            lastSilent[uid] = nil
         case .notAttempted:
             // Nothing was switched off, so it neither counts as a failure nor against the limit.
             if !fixTimes.isEmpty { fixTimes.removeLast() }

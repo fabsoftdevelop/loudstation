@@ -12,6 +12,7 @@ Read these before changing the code. Record new findings in `discoveries/` and n
 - [decisions/0006-test-suite.md](decisions/0006-test-suite.md) - the testable auto-fix policy, the four test layers, isolation from real installations and CI
 - [decisions/0007-update-check.md](decisions/0007-update-check.md) - the daily update check: what it sends, why it never self-updates, and how a new copy takes over from an old one
 - [decisions/0008-faster-and-truer-detection.md](decisions/0008-faster-and-truer-detection.md) - the kernel engine's counter overrules an estimated clock, and a shorter path from replug to fix
+- [decisions/0009-format-reset-before-cycling.md](decisions/0009-format-reset-before-cycling.md) - reset the audio format before switching a screen off, a fix that could not be checked, and the framebuffer shim; ideas from n0tevii's fork
 - [apple-feedback-report.md](apple-feedback-report.md) - a ready-made Feedback Assistant report for Apple
 - [releasing.md](releasing.md) - tagging a release and updating the Homebrew formula
 

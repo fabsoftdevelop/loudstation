@@ -54,3 +54,18 @@ Machine: MacBook Pro M1 Max, macOS 27.2 (26B123), lid closed, three Dell monitor
 - Timing of an ordinary replug with the earlier settings (2026-11-04): last display event 08:04:46, first silent verdict 08:05:15, confirmation 08:05:36, final probe and cycle 08:05:46, about a minute in all. It was three back-to-back stuck probes of about 10 s each, a 12 s settle and a 10 s wait between the first two probes.
 - 13:11, a probe bug that made every check of a working display take about 16 s: the probe waited twice on the same semaphore for `AudioDeviceStart` to return, and the first wait used up the signal, so the second always ran its full 15 s timeout. A 1 s `loudstation status --uid` of the healthy speakers took 16.1 s before the fix and 1.4 s after. A stuck device was unaffected, since its start returns only after the first wait has given up. Seen in the log as a 2 s post-fix probe taking 17 s (2026-11-04 08:05:53 to 08:06:10, and again on 2026-11-05).
 - Timing of a clean replug with the fixes above (13:10:41): the first check started 2 s after the plug-in (the sound output moved to the display), the speakers' probe failed after 10.1 s, but the verdict waited 6 s more for a working monitor's probe (the bug). Confirmation took 10 s more, and the screen went off 29 s after the plug-in. The icon stayed blue for 34 s: 3 s off, 4 s settle, 17 s for the speakers' check (the bug), then 10 s re-checking two displays that were already silent before the fix.
+
+## 2026-12-20
+
+Not yet seen on this Mac: what the one fork of the project, [n0tevii/loudstation](https://github.com/n0tevii/loudstation) (commits of 2026-11-22), reports. Its findings are recorded here so they can be confirmed or ruled out; nothing in this section was observed here.
+
+- **Reported: toggling the audio bit depth restores sound on a Dell U4021QW,** with no blackout. The fork's helper sets the DCP audio stream's `kAudioStreamPropertyPhysicalFormat` to another bit depth at the same sample rate and channel count, waits 0.7 s, and sets it back. It made this the only fix for that model, in place of the cycle. It gives no log evidence, and no record of how often it worked.
+- **Why it might work:** on 2026-11-03 the engine of a stuck device stayed dead from the hot-plug onwards (`_transferStartTimeStamp` frozen), and a mode change did not help, because it never touched the audio link. A change of stream format is different: the driver must stop its IO engine and start it again with a new format, and the sink must be sent a new audio infoframe. That may be enough to re-run the audio part of link setup without the video link. Whether `StartLink` reappears in the kernel log, and whether `_transferStartTimeStamp` moves, is the first thing to check.
+- **Reported: some Macs list a panel's framebuffer as `IOMobileFramebufferShim`** instead of `AppleCLCD2`, with the same `IOMFBUUID` and `DisplayAttributes`. The fork does not say which Mac. On this M1 Max only `AppleCLCD2` has been seen (`ioreg -c IOMobileFramebufferShim -l` to check another Mac).
+
+To confirm on the next stuck display, before anything else switches it off:
+
+1. `loudstation status` shows it silent; note `_transferStartTimeStamp` and `TransferCount` with `ioreg -rc DCPAVAudioDriver -l`.
+2. `loudstation reformat --uid <id>`, which only resets the format and checks; it never switches a screen off.
+3. Record the result (exit 0 sound, 1 still silent, 3 not reset, 4 could not check), the formats the log names, and whether `ioreg` shows a fresh `_transferStartTimeStamp`. Collect the kernel log around it: `/usr/bin/log show --last 2m --predicate 'sender CONTAINS "DCP"'`.
+4. Repeat on several replugs and on more than one monitor model: one success may be luck.

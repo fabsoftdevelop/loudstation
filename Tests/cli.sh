@@ -40,6 +40,7 @@ echo "- Help and version"
 expect 0 '^loudstation [0-9]+\.[0-9]+\.[0-9]+$' --version
 expect 0 'Exit codes' --help
 expect 0 'Exit codes' -h
+expect 0 'reformat +Only reset' --help
 
 echo "- Bad arguments are refused before anything is checked or switched off"
 expect 2 'Unknown command' prob
@@ -52,6 +53,9 @@ expect 2 'from 0 to 60' --settle -1 fix
 expect 2 'needs a value' --uid
 expect 2 'needs a value' --uid --hold 3
 expect 2 'Only one command' fix relink
+expect 2 'Only one command' fix reformat
+expect 2 'No audio output with ID' --uid NOPE reformat
+expect 2 'No audio output with ID' --no-reformat --uid NOPE fix
 expect 2 'No audio output with ID' --uid NOPE fix
 expect 2 'loudstation --help' prob
 

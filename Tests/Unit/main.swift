@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 
 // LoudStation's unit tests: the pure logic in Sources/Core, compiled together with it by
@@ -258,6 +259,17 @@ policy = settled()
 fixOnce(&policy, from: 0, automatic: true, result: .stillSilent)
 expectEqual(policy.failedFixes["A"], 1, "an automatic fix that fails counts, whatever path started it")
 
+section("A fix that could not be checked afterwards")
+policy = settled()
+fixOnce(&policy, from: 0, result: .stillSilent)
+fixOnce(&policy, from: 70, result: .unverified)
+expectEqual(policy.failedFixes["A"], 1, "an unchecked fix is not a failure, and keeps earlier failures")
+expectEqual(policy.fixTimes.count, 2, "an unchecked fix counts against the limit")
+expect(policy.needsFinalProbe("A", now: at(81)), "the silence before an unchecked fix is not reused")
+expectEqual(silent(&policy, 140), .wait(.confirming, seconds: 0.5), "one fresh silent verdict is not enough for another fix")
+expectEqual(silent(&policy, 150), .fix, "two fresh silent verdicts are")
+expectEqual(RepairStatus.unverified.exitCode, 4, "the CLI reports an unchecked fix as could not check")
+
 section("Auto-fix never touches an unfixable setup")
 policy = settled()
 expectEqual(silent(&policy, 0, blocker: "it is the only screen you can see"),
@@ -409,6 +421,42 @@ expect(!schedule.isDue(lastChecked: checkedAt, now: checkedAt.addingTimeInterval
 expect(schedule.isDue(lastChecked: checkedAt, now: checkedAt.addingTimeInterval(24 * 3600)), "a day later is due")
 expect(!schedule.isDue(lastChecked: checkedAt.addingTimeInterval(30 * 60), now: checkedAt), "a small clock difference is not due")
 expect(schedule.isDue(lastChecked: checkedAt.addingTimeInterval(3 * 24 * 3600), now: checkedAt), "a last check in the future (clock set back) is due")
+
+// MARK: Format reset
+
+func pcm(_ rate: Float64, bits: UInt32, channels: UInt32 = 2, float: Bool = false) -> AudioStreamBasicDescription {
+    let bytes = bits / 8 * channels
+    return AudioStreamBasicDescription(
+        mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: float ? kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked : kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: bytes, mFramesPerPacket: 1, mBytesPerFrame: bytes, mChannelsPerFrame: channels,
+        mBitsPerChannel: bits, mReserved: 0)
+}
+func ranged(_ format: AudioStreamBasicDescription, _ low: Float64, _ high: Float64) -> AudioStreamRangedDescription {
+    AudioStreamRangedDescription(mFormat: format, mSampleRateRange: AudioValueRange(mMinimum: low, mMaximum: high))
+}
+
+section("The format reset picks a format that changes as little as possible")
+let original = pcm(48_000, bits: 24)
+let other = alternateFormat(for: original, among: [ranged(pcm(48_000, bits: 24), 48_000, 48_000),
+                                                   ranged(pcm(0, bits: 16), 32_000, 48_000)])
+expectEqual(other?.mBitsPerChannel, 16, "another bit depth")
+expectEqual(other?.mSampleRate, 48_000, "at the current sample rate, filled in from a range")
+let rateOnly = alternateFormat(for: original, among: [ranged(pcm(48_000, bits: 24), 48_000, 48_000),
+                                                      ranged(pcm(44_100, bits: 24), 44_100, 44_100)])
+expectEqual(rateOnly?.mSampleRate, 44_100, "another sample rate when there is no other bit depth")
+expectEqual(rateOnly?.mBitsPerChannel, 24, "keeping the bit depth")
+expect(alternateFormat(for: original, among: [ranged(pcm(48_000, bits: 16), 44_100, 44_100)]) == nil,
+       "never another bit depth at another sample rate")
+expect(alternateFormat(for: original, among: [ranged(pcm(48_000, bits: 16, channels: 8), 48_000, 48_000)]) == nil,
+       "never another channel count")
+expect(alternateFormat(for: original, among: [ranged(pcm(48_000, bits: 24), 48_000, 48_000)]) == nil,
+       "nothing when only the current format is offered")
+var compressed = original
+compressed.mFormatID = kAudioFormatAC3
+expect(alternateFormat(for: compressed, among: [ranged(pcm(48_000, bits: 16), 48_000, 48_000)]) == nil,
+       "nothing when the stream is not plain PCM")
+expect(sameFormat(original, pcm(48_000, bits: 24)) && !sameFormat(original, pcm(44_100, bits: 24)), "formats compare by rate and layout")
 
 print("\nunit: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -158,14 +158,17 @@ loudstation                  # same as `status`: check every display's sound; ch
 loudstation fix              # fix the display your sound plays through if it has no sound
 loudstation fix --uid <id>   # fix a specific display (IDs from `list`)
 loudstation relink           # fix without checking first
+loudstation reformat         # only reset the display's audio format; never switches a screen off
 loudstation list             # audio outputs, the displays behind them, and all displays
 loudstation app              # open the menu bar app
 loudstation --help
 ```
 
-Options: `--seconds` (check length, 0.5 to 60), `--hold` (time switched off, 0.5 to 30) and `--settle` (wait before checking again, 0 to 60).
+A fix first resets the display's audio format (another bit depth for a moment, then back), which leaves the screen on, and switches the screen off and on only if the sound is still missing.
 
-Exit codes: `0` working, fixed or nothing to do; `1` no sound; `2` usage error or no such display; `3` switching the display off and on failed; `4` could not check.
+Options: `--seconds` (check length, 0.5 to 60), `--hold` (time switched off, 0.5 to 30), `--settle` (wait before checking again, 0 to 60) and `--no-reformat` (skip the format reset).
+
+Exit codes: `0` working, fixed or nothing to do; `1` no sound; `2` usage error or no such display; `3` switching the display off and on, or the format reset, failed; `4` could not check.
 
 Both the app and the command log to `~/Library/Logs/loudstation.log`, which rotates at about 1 MB. Log lines are always in English so they can be attached to bug reports. Your home folder appears as `~`, and monitor serial numbers inside audio IDs are replaced with a short hash.
 

@@ -1346,7 +1346,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         ignoreEventsUntil = Date().addingTimeInterval(5)
         let target = label(for: panelUID)
         if let index = panels.firstIndex(where: { $0.output.uid == panelUID }) {
-            panels[index].health = outcome.status == .fixed ? .working : .noSound
+            switch outcome.status {
+            case .fixed: panels[index].health = .working
+            case .unverified: panels[index].health = .unknown
+            case .stillStuck, .noDisplay, .notAttempted, .cycleFailed: panels[index].health = .noSound
+            }
             panels[index].lastProbe = Date()
         }
         let collateral = outcome.collateral.isEmpty ? nil : localizedList(outcome.collateral)
@@ -1360,7 +1364,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         case .stillStuck:
             note = outcome.message
             if automatic { notify(L("notify.still_silent.title"), L("notify.still_silent.body", target)) }
-        case .noDisplay, .notAttempted:
+        case .unverified, .noDisplay, .notAttempted:
             note = outcome.message
         case .cycleFailed:
             note = outcome.message
@@ -1370,6 +1374,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         let result: AutoFixPolicy.FixResult
         switch outcome.status {
         case .fixed: result = .fixed
+        case .unverified: result = .unverified
         case .stillStuck, .cycleFailed: result = .stillSilent
         case .noDisplay, .notAttempted: result = .notAttempted
         }

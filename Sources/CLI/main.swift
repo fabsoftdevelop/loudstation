@@ -6,16 +6,19 @@ import Foundation
 // help text and option names stay in English, as with most command-line tools.
 //
 // Exit codes: 0 working (or nothing to do, or repaired), 1 no sound (still silent after a fix),
-// 2 usage error or no such display, 3 switching the display off and on failed, 4 could not check.
+// 2 usage error or no such display, 3 switching the display off and on (or the format reset)
+// failed, 4 could not check.
 
 let usage = """
 \(commandName) \(toolVersion) - detect and fix silent monitor speakers on Apple Silicon Macs
 
   status (default)  Check every display's sound and print whether it works; changes nothing
-  fix               Check the sound output; if it is a display with no sound, switch that display
-                    off and on (about 3s of black screen), check again, and report any other
-                    display the fix knocked out (never touched)
+  fix               Check the sound output; if it is a display with no sound, reset its audio
+                    format (the screen stays on) and check again; if still silent, switch that
+                    display off and on (about 3s of black screen), check again, and report any
+                    other display the fix knocked out (never touched)
   relink            Like fix, but without checking first
+  reformat          Only reset the display's audio format and check it; never switches anything off
   list              Audio outputs, the displays behind them, and all displays
   app               Open the \(appName) menu bar app
 
@@ -24,10 +27,11 @@ Options:
   --seconds <s>     Length of each check, 0.5 to 60 (default 3)
   --hold <s>        How long the display stays off, 0.5 to 30 (default 3)
   --settle <s>      Wait before checking again, 0 to 60 (default 4)
+  --no-reformat     fix and relink: skip the audio format reset and go straight to switching off
   -h, --help        This help        --version   Print the version
 
 Exit codes: 0 working or fixed, 1 no sound, 2 usage error or no such display,
-3 switching the display off and on failed, 4 could not check.
+3 switching the display off and on (or the format reset) failed, 4 could not check.
 Messages follow the system language; try another with: -AppleLanguages '(de)'
 Log: ~/Library/Logs/loudstation.log
 """
@@ -44,6 +48,7 @@ struct Options {
     var seconds = 3.0
     var hold = 3.0
     var settle = 4.0
+    var formatReset = true
 }
 
 func parse(_ arguments: [String]) -> Options {
@@ -77,7 +82,9 @@ func parse(_ arguments: [String]) -> Options {
             options.hold = number(argument, in: holdRange)
         case "--settle":
             options.settle = number(argument, in: settleRange)
-        case "status", "probe", "fix", "relink", "list", "app":
+        case "--no-reformat":
+            options.formatReset = false
+        case "status", "probe", "fix", "relink", "reformat", "list", "app":
             guard !commandSeen else { fail(L("cli.error.one_command", options.command, argument)) }
             commandSeen = true
             options.command = argument == "probe" ? "status" : argument
@@ -131,10 +138,37 @@ func fix(force: Bool) -> Int32 {
             break
         }
     }
-    let outcome = repair(dev, probeSeconds: options.seconds, hold: options.hold, settle: options.settle)
+    let outcome = repair(dev, probeSeconds: options.seconds, hold: options.hold, settle: options.settle,
+                         formatReset: options.formatReset)
     print(outcome.message)
     if !outcome.collateral.isEmpty { print(L("note.collateral", name(of: dev), localizedList(outcome.collateral))) }
     return outcome.status.exitCode
+}
+
+// Resets the display's audio format and checks it, whatever its state, and never switches a
+// screen off: for trying the reset on its own. Exit 0 sound, 1 silent, 3 not reset, 4 could not check.
+func reformat() -> Int32 {
+    guard let dev = fixTarget() else {
+        print(L("cli.nothing_to_fix"))
+        return 0
+    }
+    let devName = name(of: dev)
+    guard let devUID = uid(of: dev), resetAudioFormat(dev) else {
+        say("Did not reset the audio format of '\(devName)'; \(logURL.path) says why.")
+        return 3
+    }
+    Thread.sleep(forTimeInterval: 1)
+    switch device(withUID: devUID).flatMap({ probe($0, seconds: options.seconds) }) {
+    case true?:
+        print(L("outcome.fixed", devName))
+        return 0
+    case false?:
+        print(L("outcome.still_silent", devName))
+        return 1
+    case nil:
+        print(L("cli.couldnt_check", devName))
+        return 4
+    }
 }
 
 // Terminal columns a string occupies: East Asian wide characters take two, combining marks none.
@@ -257,6 +291,8 @@ case "fix":
     exit(fix(force: false))
 case "relink":
     exit(fix(force: true))
+case "reformat":
+    exit(reformat())
 case "list":
     listEverything()
 case "app":

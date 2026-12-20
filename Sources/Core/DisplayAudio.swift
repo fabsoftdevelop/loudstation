@@ -442,7 +442,7 @@ func onlineDisplays() -> [CGDirectDisplayID] {
     return Array(ids.prefix(Int(count)))
 }
 
-struct PanelIdentity {
+struct PanelIdentity: Equatable {
     let vendor: UInt32
     let model: UInt32
     let serial: UInt32?
@@ -456,10 +456,19 @@ enum PanelLookup {
 
 // Every external panel the DCP drives: its AppleCLCD2 framebuffer carries IOMFBUUID, which
 // equals the CoreAudio UID of that panel's DCP audio device, alongside the EDID
-// ProductAttributes, whose serial matches CGDisplaySerialNumber.
+// ProductAttributes, whose serial matches CGDisplaySerialNumber. Some Macs are reported to list
+// a panel as an IOMobileFramebufferShim with the same properties (n0tevii's fork, 2026-11-22),
+// so both classes are read. A shim entry that repeats an AppleCLCD2 panel exactly is dropped,
+// so it can never make a panel look ambiguous; duplicates within one class are kept.
 func externalPanels() -> [(uid: String, identity: PanelIdentity)] {
+    let panels = framebufferPanels(matching: "AppleCLCD2")
+    let shims = framebufferPanels(matching: "IOMobileFramebufferShim")
+    return panels + shims.filter { shim in !panels.contains { $0.uid == shim.uid && $0.identity == shim.identity } }
+}
+
+private func framebufferPanels(matching serviceClass: String) -> [(uid: String, identity: PanelIdentity)] {
     var iterator: io_iterator_t = 0
-    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleCLCD2"), &iterator) == KERN_SUCCESS else { return [] }
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(serviceClass), &iterator) == KERN_SUCCESS else { return [] }
     defer { IOObjectRelease(iterator) }
     var panels: [(uid: String, identity: PanelIdentity)] = []
     while true {
@@ -727,7 +736,7 @@ let settleRange = 0.0...60.0
 
 // Only one LoudStation process switches a display at a time: two at once would recreate the
 // very collision that breaks display audio.
-private func withCycleLock(_ body: () -> Bool) -> Bool {
+func withCycleLock(_ body: () -> Bool) -> Bool {
     try? FileManager.default.createDirectory(at: stateFolderURL, withIntermediateDirectories: true)
     let fd = open(cycleLockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
     guard fd >= 0 else {
@@ -743,7 +752,7 @@ private func withCycleLock(_ body: () -> Bool) -> Bool {
     return body()
 }
 
-private let shieldedSignals: [Int32] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP]
+let shieldedSignals: [Int32] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP]
 
 enum CycleResult {
     // Switched off and back on.
@@ -865,17 +874,21 @@ func isDisplayAudio(_ dev: AudioObjectID) -> Bool {
 enum RepairStatus {
     case fixed
     case stillStuck
+    // Repaired, but the check afterwards could not run, so whether it worked is unknown.
+    case unverified
     case noDisplay
     // Nothing was switched off (a guard, the lock, or an earlier stranded display).
     case notAttempted
     // Switched off, but it has not come back on yet.
     case cycleFailed
 
-    // The CLI's exit code: 0 fixed, 1 still silent, 2 no such display, 3 not switched or failed.
+    // The CLI's exit code: 0 fixed, 1 still silent, 2 no such display, 3 not switched or failed,
+    // 4 could not check.
     var exitCode: Int32 {
         switch self {
         case .fixed: return 0
         case .stillStuck: return 1
+        case .unverified: return 4
         case .noDisplay: return 2
         case .notAttempted, .cycleFailed: return 3
         }
@@ -889,14 +902,31 @@ struct RepairOutcome {
     let collateral: [String]
 }
 
-// Cycles the display behind `dev`, re-probes it, then probes every other display-audio
-// output and reports, without touching, any that the cycle knocked out.
+// First resets the audio format of `dev` (unless `formatReset` is false), which leaves the
+// screen on; if a probe then finds sound, that is the fix. Otherwise cycles the display behind
+// `dev`, re-probes it, then probes every other display-audio output and reports, without
+// touching, any that the cycle knocked out.
 // `othersToCheck` limits the check for collateral damage to these displays (those working
 // before the fix, since a silent one cannot be knocked out); nil checks every other display.
 func repair(_ dev: AudioObjectID, probeSeconds: Double, hold: Double, settle requested: Double,
-            othersToCheck: Set<String>? = nil) -> RepairOutcome {
+            othersToCheck: Set<String>? = nil, formatReset: Bool = true) -> RepairOutcome {
     let settle = min(max(requested, settleRange.lowerBound), settleRange.upperBound)
     let devName = name(of: dev)
+    // A format reset changes nothing on any other device, so it needs no check for collateral
+    // damage. When it does not bring the sound back, or the check cannot tell, the cycle
+    // follows exactly as it would have without it.
+    if formatReset, let devUID = uid(of: dev), resetAudioFormat(dev) {
+        Thread.sleep(forTimeInterval: 1)
+        switch device(withUID: devUID).flatMap({ probe($0, seconds: probeSeconds) }) {
+        case true?:
+            say("Fixed '\(devName)' by resetting its audio format; the screen stayed on.", echo: false)
+            return RepairOutcome(status: .fixed, message: L("outcome.fixed", devName), collateral: [])
+        case false?:
+            say("'\(devName)' is still silent after resetting its audio format; switching its screen off and on.", echo: false)
+        case nil:
+            say("Could not check '\(devName)' after resetting its audio format; switching its screen off and on.", echo: false)
+        }
+    }
     guard let devUID = uid(of: dev), let display = display(forAudioUID: devUID) else {
         say("Could not tell which screen '\(devName)' is, so did not switch anything off.", echo: false)
         return RepairOutcome(status: .noDisplay, message: L("outcome.unknown_display", devName), collateral: [])
@@ -950,6 +980,6 @@ func repair(_ dev: AudioObjectID, probeSeconds: Double, hold: Double, settle req
         return RepairOutcome(status: .stillStuck, message: L("outcome.still_silent", devName), collateral: collateral)
     case nil:
         say("Cycled '\(devName)' but could not check it afterwards.", echo: false)
-        return RepairOutcome(status: .stillStuck, message: L("outcome.unverified", devName), collateral: collateral)
+        return RepairOutcome(status: .unverified, message: L("outcome.unverified", devName), collateral: collateral)
     }
 }
