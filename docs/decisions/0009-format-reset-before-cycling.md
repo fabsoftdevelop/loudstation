@@ -22,6 +22,8 @@ The fork reported that changing a Dell U4021QW's audio bit depth and back restor
 
 ## Open
 
+The test plan is [testing-format-reset.md](../testing-format-reset.md).
+
 - Whether the reset works on any monitor besides the fork's, and how often. Until confirmed, the extra probe is a cost on every fix where the reset does not help. If it never helps here, it may become an option, or a rule per monitor learnt from its own record of fixes.
 - The app still refuses to fix a display it cannot cycle (the only screen, mirrored, unidentified). The reset could serve those, but only once it is known to work, and with its own limit, since a refused cycle does not count against the current one.
 - The Fix Now hint and confirmation still say the screen goes black, which may now not happen. They change when the reset is confirmed, with their translations.

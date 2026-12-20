@@ -63,9 +63,4 @@ Not yet seen on this Mac: what the one fork of the project, [n0tevii/loudstation
 - **Why it might work:** on 2026-11-03 the engine of a stuck device stayed dead from the hot-plug onwards (`_transferStartTimeStamp` frozen), and a mode change did not help, because it never touched the audio link. A change of stream format is different: the driver must stop its IO engine and start it again with a new format, and the sink must be sent a new audio infoframe. That may be enough to re-run the audio part of link setup without the video link. Whether `StartLink` reappears in the kernel log, and whether `_transferStartTimeStamp` moves, is the first thing to check.
 - **Reported: some Macs list a panel's framebuffer as `IOMobileFramebufferShim`** instead of `AppleCLCD2`, with the same `IOMFBUUID` and `DisplayAttributes`. The fork does not say which Mac. On this M1 Max only `AppleCLCD2` has been seen (`ioreg -c IOMobileFramebufferShim -l` to check another Mac).
 
-To confirm on the next stuck display, before anything else switches it off:
-
-1. `loudstation status` shows it silent; note `_transferStartTimeStamp` and `TransferCount` with `ioreg -rc DCPAVAudioDriver -l`.
-2. `loudstation reformat --uid <id>`, which only resets the format and checks; it never switches a screen off.
-3. Record the result (exit 0 sound, 1 still silent, 3 not reset, 4 could not check), the formats the log names, and whether `ioreg` shows a fresh `_transferStartTimeStamp`. Collect the kernel log around it: `/usr/bin/log show --last 2m --predicate 'sender CONTAINS "DCP"'`.
-4. Repeat on several replugs and on more than one monitor model: one success may be luck.
+The steps to confirm or rule this out are in [testing-format-reset.md](../testing-format-reset.md).
