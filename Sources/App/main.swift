@@ -98,8 +98,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
     private let longestEventDelay = 10.0
     private let deferralRecheck = 30.0
 
-    private var routing: RoutingPolicy {
-        RoutingPolicy(enabled: defaults.bool(forKey: "automaticAudioRouting"))
+    private lazy var routing = RoutingPolicy(
+        enabled: defaults.bool(forKey: "automaticAudioRouting"),
+        savedFallback: defaults.stringArray(forKey: "playbackFallback")
+    ) {
+        didSet {
+            if routing.savedFallback != oldValue.savedFallback {
+                defaults.set(routing.savedFallback, forKey: "playbackFallback")
+            }
+        }
     }
 
     private var autoFix: Bool {
@@ -1084,6 +1091,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         var addr = address(kAudioHardwarePropertyDefaultOutputDevice)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.main) { [weak self] _, _ in
             guard let self, self.fixingUID == nil, Date() >= self.ignoreEventsUntil else { return }
+            self.routing.outputChanged(to: defaultOutputDevice().flatMap(uid(of:)))
             self.schedule(after: 2, reason: "output changed")
         }
     }
@@ -1187,7 +1195,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
         busy = true
         // Capture the request before leaving the main queue. A later selection supersedes it.
         let selection = manualRoute.id
-        let routeTick = routing.enabled && reason == "timer" && selection == nil
+        let route = routing
+        let routeTick = route.enabled && reason == "timer" && selection == nil
+        let pin = pinnedUID
         let watched = watchedUID
         let skip: Set<String>
         switch reason {
@@ -1217,20 +1227,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
                 DispatchQueue.main.async { self.showResult(output.uid, result) }
             }
 
-            // Routing ticks need fresh alternatives only when the active clock has stalled.
-            // Other checks retain parallel probing so a slow display does not delay healthy ones.
-            if (routeTick || selection != nil), let sound, let active = outputs.first(where: { $0.uid == sound }) {
-                checkOutput(active)
-                if results[sound] == false {
-                    for output in outputs where output.uid != sound {
-                        checkOutput(output)
-                        if results[output.uid] == true { break }
-                    }
+            // Preserve the normal pinned-display check alongside the live output.
+            // A confirmation needs every alternative, without serial timeout costs.
+            let probed: [DisplayAudioOutput]
+            if let sound, selection != nil {
+                probed = outputs.filter { $0.uid == sound }
+            } else if routeTick, let sound {
+                probed = outputs.filter { output in
+                    route.awaitingConfirmation || output.uid == sound ||
+                        (output.uid == pin && route.shouldProbePin(output.uid, current: sound))
                 }
             } else {
-                let probed = outputs.filter { !skip.contains($0.uid) }
-                DispatchQueue.concurrentPerform(iterations: probed.count) { checkOutput(probed[$0]) }
+                probed = outputs.filter { !skip.contains($0.uid) }
             }
+            DispatchQueue.concurrentPerform(iterations: probed.count) { checkOutput(probed[$0]) }
             DispatchQueue.main.async {
                 switch self.manualRoute.consume(selection) {
                 case .superseded:
@@ -1303,17 +1313,41 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUs
             recheckWhenDone = false
             schedule(after: probeAfterEvent, reason: "recheck")
         }
-        if routing.enabled,
-           sessionActive, !displaysAsleep, let sound,
-           let next = fallbackOutput(selected: sound, current: defaultOutputDevice().flatMap(uid(of:)),
-                                     candidates: outputs.map(\.uid), results: results),
-           let device = device(withUID: next), defaultOutputDevice().flatMap(uid(of:)) == sound,
-           setDefaultOutputDevice(device) {
-            soundOutputUID = next
-            deferredUID = nil
-            say("Switched playback from silent \(diagnosticLabel(for: sound)) to working \(diagnosticLabel(for: next)).", echo: false)
-            render()
-            return
+        // A different output may have been selected while the app was closed.
+        if let replacement = routing.savedFallback?.last,
+           let current = defaultOutputDevice().flatMap(uid(of:)), current != replacement {
+            routing.outputChanged(to: current)
+        }
+        if routing.enabled, sessionActive, !displaysAsleep, outputs.count > 1,
+           let sound, let finished = finishedAt[sound], defaultOutputDevice().flatMap(uid(of:)) == sound {
+            let decision = routing.observe(selected: sound, health: results[sound] ?? nil, finished: finished,
+                                           quietUntil: policy.quietUntil, gap: policy.timing.confirmationGap)
+            switch decision {
+            case .wait(let deadline):
+                scheduleRecheck(after: max(0.5, deadline.timeIntervalSinceNow))
+                render()
+                return
+            case .confirmed:
+                // A timer can reach the deadline before the scheduled full check.
+                if !results.keys.contains(where: { $0 != sound }) {
+                    scheduleRecheck(after: 0.5)
+                    render()
+                    return
+                }
+                if let next = fallbackOutput(selected: sound, current: defaultOutputDevice().flatMap(uid(of:)),
+                                             candidates: outputs.map(\.uid), results: results),
+                   let device = device(withUID: next), defaultOutputDevice().flatMap(uid(of:)) == sound,
+                   setDefaultOutputDevice(device) {
+                    routing.didSwitch(from: sound, to: next)
+                    soundOutputUID = next
+                    deferredUID = nil
+                    say("Switched playback from silent \(diagnosticLabel(for: sound)) to working \(diagnosticLabel(for: next)).", echo: false)
+                    render()
+                    return
+                }
+            case .none:
+                break
+            }
         }
         considerAutoFix(reason: reason)
         render()
