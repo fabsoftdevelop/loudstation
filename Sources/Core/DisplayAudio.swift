@@ -975,6 +975,31 @@ func repair(_ dev: AudioObjectID, probeSeconds: Double, hold: Double, settle req
     }
 }
 
+/// Only a confirmed stall at a common display rate warrants a format change.
+func recoveryRate(current: Double, health: Bool?) -> Double? {
+    guard health == false else { return nil }
+    switch current {
+    case 44_100: return 48_000
+    case 48_000: return 44_100
+    default: return nil
+    }
+}
+
+// A successful write only requests the change. The next probe verifies the clock.
+func requestDisplayClockRestart(_ selected: String, health: Bool?) -> Bool {
+    guard health == false, let dev = device(withUID: selected), isDisplayAudio(dev),
+          !hoggedByAnotherProcess(dev) else { return false }
+    var property = address(kAudioDevicePropertyNominalSampleRate)
+    var size = UInt32(MemoryLayout<Float64>.size)
+    var current = 0.0
+    guard AudioObjectGetPropertyData(dev, &property, 0, nil, &size, &current) == noErr,
+          var next = recoveryRate(current: current, health: health),
+          defaultOutputDevice() == dev, uid(of: dev) == selected else { return false }
+    let status = AudioObjectSetPropertyData(dev, &property, 0, nil, size, &next)
+    say("Manual display recovery: \(Int(current)) -> \(Int(next)) Hz (OSStatus \(status)).", echo: false)
+    return status == noErr
+}
+
 /// Returns a local menu label, or nil to use the standard display naming rules.
 func displayLabel(_ model: String, uid: String, aliases: [String: String]) -> String? {
     guard let alias = aliases[uid]?.trimmingCharacters(in: .whitespacesAndNewlines),

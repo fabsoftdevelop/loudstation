@@ -449,5 +449,34 @@ expect(displayLabel("Monitor", uid: "a", aliases: aliases) == "Monitor — Desk"
 expect(displayLabel("Monitor", uid: "c", aliases: aliases) == nil, "use stock labels when unset")
 expect(displayLabel("Monitor", uid: "a", aliases: ["a": " "]) == nil, "blank aliases reset the label")
 
+section("Automatic display fallback")
+let passive = RoutingPolicy()
+expect(!passive.enabled, "routing is opt-in")
+expect(passive.allowsRepair(watched: "side", current: "front"), "preserve pinned repairs without routing")
+let routing = RoutingPolicy(enabled: true)
+expect(!routing.allowsRepair(watched: "side", current: "front"), "output-change check must not cycle the previous pin")
+expect(routing.allowsRepair(watched: "side", current: "side"), "repair resumes when the pin is active")
+var request = ManualRoute()
+request.select("side")
+let oldID = request.id
+request.select("side")
+expect(request.consume(oldID) == .superseded, "a stale check cannot consume a new request")
+let currentID = request.id
+expect(request.consume(currentID) == .recover("side"), "manual selection permits one recovery")
+expect(request.consume(currentID) == .none, "verification cannot trigger another rate change")
+expect(recoveryRate(current: 44100, health: false) == 48000, "recover silent 44.1 kHz display")
+expect(recoveryRate(current: 48000, health: false) == 44100, "recover silent 48 kHz display")
+expect(recoveryRate(current: 48000, health: true) == nil, "leave healthy displays alone")
+expect(recoveryRate(current: 48000, health: nil) == nil, "do not recover unknown displays")
+expect(recoveryRate(current: 96000, health: false) == nil, "preserve other audio formats")
+func fallbackTest(_ current: String?, _ results: [String: Bool?]) -> String? {
+    fallbackOutput(selected: "side", current: current, candidates: ["side", "front"], results: results)
+}
+expect(fallbackTest("side", ["side": false, "front": true]) == "front", "switch from silent to working display")
+expect(fallbackTest("side", ["side": true, "front": true]) == nil, "keep working output")
+expect(fallbackTest("side", ["side": false]) == nil, "never use an untested alternative")
+expect(fallbackTest("headphones", ["side": false, "front": true]) == nil, "respect a new output selection")
+expect(fallbackTest("side", ["side": nil, "front": true]) == nil, "unknown is not silent")
+
 print("\nunit: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

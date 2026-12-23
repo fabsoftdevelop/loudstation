@@ -198,3 +198,44 @@ struct AutoFixPolicy {
         fixInProgressIsAutomatic = false
     }
 }
+
+// Only trust this check, never a cached verdict or a superseded selection.
+func fallbackOutput(selected: String, current: String?, candidates: [String], results: [String: Bool?]) -> String? {
+    guard current == selected, results[selected] == false else { return nil }
+    return candidates.first { $0 != selected && results[$0] == true }
+}
+
+struct RoutingPolicy {
+    let enabled: Bool
+
+    init(enabled: Bool = false) {
+        self.enabled = enabled
+    }
+
+    // A fallback generates an output-change event. Cycling the old pin on
+    // that event could take down the working output we just selected.
+    func allowsRepair(watched: String, current: String?) -> Bool {
+        !enabled || watched == current
+    }
+}
+
+struct ManualRoute {
+    enum Action: Equatable {
+        case none, superseded, recover(String)
+    }
+
+    private(set) var id: UUID?
+    private var uid: String?
+
+    mutating func select(_ uid: String) {
+        self.uid = uid
+        id = UUID()
+    }
+
+    mutating func consume(_ checkID: UUID?) -> Action {
+        guard let uid else { return .none }
+        guard checkID == id else { return .superseded }
+        self = ManualRoute()
+        return .recover(uid)
+    }
+}
