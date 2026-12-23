@@ -73,6 +73,38 @@ expect(identity?.serial == nil, "no serial from the UID")
 expect(identityFromUID("10AC") == nil, "a short UID gives nothing")
 expect(identityFromUID("ZZZZZZZZ-0000") == nil, "non-hex gives nothing")
 
+let firstPanel = (uid: "test-output-a", identity: PanelIdentity(vendor: 0x10AC, model: 0xA272, serial: 0x3154))
+let secondPanel = (uid: "test-output-b", identity: PanelIdentity(vendor: 0x10AC, model: 0xA272, serial: 0x3155))
+func foundSerial(_ result: PanelLookup) -> UInt32? {
+    if case .found(let identity) = result { return identity.serial }
+    return nil
+}
+func isAmbiguous(_ result: PanelLookup) -> Bool {
+    if case .ambiguous = result { return true }
+    return false
+}
+func isNotFound(_ result: PanelLookup) -> Bool {
+    if case .notFound = result { return true }
+    return false
+}
+expectEqual(foundSerial(panelLookup(forAudioUID: firstPanel.uid, in: [firstPanel, secondPanel])), 0x3154,
+       "the framebuffer fallback maps the first identical monitor by audio UID")
+expectEqual(foundSerial(panelLookup(forAudioUID: secondPanel.uid, in: [firstPanel, secondPanel])), 0x3155,
+       "the framebuffer fallback maps the second identical monitor by audio UID")
+expect(isAmbiguous(panelLookup(forAudioUID: firstPanel.uid, in: [firstPanel, firstPanel])),
+       "duplicate framebuffer UIDs remain ambiguous")
+expect(isNotFound(panelLookup(forAudioUID: "unmatched", in: [firstPanel])),
+       "an unmatched framebuffer UID remains not found")
+
+let conflict = (uid: firstPanel.uid, identity: secondPanel.identity)
+let uncertain = (uid: firstPanel.uid, identity: PanelIdentity(vendor: 1, model: 2, serial: nil))
+expectEqual(mergedPanels(primary: [firstPanel], shims: [firstPanel]).count, 1, "collapse a verified mirror")
+expectEqual(mergedPanels(primary: [firstPanel], shims: [secondPanel]).count, 2, "keep shim-only outputs")
+expectEqual(mergedPanels(primary: [uncertain], shims: [uncertain]).count, 2, "missing serial cannot prove identity")
+expectEqual(mergedPanels(primary: [firstPanel], shims: [firstPanel, firstPanel]).count, 3, "keep duplicate shim records")
+expect(isAmbiguous(panelLookup(forAudioUID: firstPanel.uid, in: mergedPanels(primary: [firstPanel], shims: [conflict]))),
+       "conflicting serials across registry classes must block cycling")
+
 // MARK: Probing
 
 section("Clock movement")

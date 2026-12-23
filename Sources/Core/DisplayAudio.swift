@@ -442,7 +442,7 @@ func onlineDisplays() -> [CGDirectDisplayID] {
     return Array(ids.prefix(Int(count)))
 }
 
-struct PanelIdentity {
+struct PanelIdentity: Equatable {
     let vendor: UInt32
     let model: UInt32
     let serial: UInt32?
@@ -454,12 +454,12 @@ enum PanelLookup {
     case notFound
 }
 
-// Every external panel the DCP drives: its AppleCLCD2 framebuffer carries IOMFBUUID, which
-// equals the CoreAudio UID of that panel's DCP audio device, alongside the EDID
-// ProductAttributes, whose serial matches CGDisplaySerialNumber.
-func externalPanels() -> [(uid: String, identity: PanelIdentity)] {
+// Read DCP framebuffer identities from the registry class available on this macOS version.
+// Both classes expose IOMFBUUID, which equals the CoreAudio UID of the panel's DCP audio
+// device, and EDID ProductAttributes, whose serial matches CGDisplaySerialNumber.
+private func panels(in serviceClass: String) -> [(uid: String, identity: PanelIdentity)] {
     var iterator: io_iterator_t = 0
-    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleCLCD2"), &iterator) == KERN_SUCCESS else { return [] }
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(serviceClass), &iterator) == KERN_SUCCESS else { return [] }
     defer { IOObjectRelease(iterator) }
     var panels: [(uid: String, identity: PanelIdentity)] = []
     while true {
@@ -479,12 +479,33 @@ func externalPanels() -> [(uid: String, identity: PanelIdentity)] {
     return panels
 }
 
+typealias PanelRecord = (uid: String, identity: PanelIdentity)
+
+// Collapse only a one-to-one match with a known serial. Retaining conflicting
+// records lets panelLookup refuse an unsafe display cycle.
+func mergedPanels(primary: [PanelRecord], shims: [PanelRecord]) -> [PanelRecord] {
+    primary + shims.filter { shim in
+        let matches = primary.filter { $0.uid == shim.uid }
+        guard matches.count == 1, shim.identity.serial != nil,
+              matches[0].identity == shim.identity else { return true }
+        return shims.filter { $0.uid == shim.uid }.count != 1
+    }
+}
+
+func externalPanels() -> [PanelRecord] {
+    mergedPanels(primary: panels(in: "AppleCLCD2"), shims: panels(in: "IOMobileFramebufferShim"))
+}
+
 // Two identical monitors from the same production week can share an IOMFBUUID, so more than
 // one match is reported as ambiguous, never guessed.
-func panelLookup(forAudioUID audioUID: String) -> PanelLookup {
-    let matches = externalPanels().filter { $0.uid == audioUID }
+func panelLookup(forAudioUID audioUID: String, in panels: [(uid: String, identity: PanelIdentity)]) -> PanelLookup {
+    let matches = panels.filter { $0.uid == audioUID }
     if matches.count > 1 { return .ambiguous }
     return matches.first.map { .found($0.identity) } ?? .notFound
+}
+
+func panelLookup(forAudioUID audioUID: String) -> PanelLookup {
+    panelLookup(forAudioUID: audioUID, in: externalPanels())
 }
 
 func matches(_ display: CGDirectDisplayID, _ identity: PanelIdentity) -> Bool {
