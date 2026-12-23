@@ -11,9 +11,10 @@ display and deciding where to play audio are separate problems.
 ## Decisions
 
 - **Match by audio UID, not by name or list position.** Combine AppleCLCD2 and
-  IOMobileFramebufferShim records. Only collapse a one-to-one match with the
-  same vendor, model and known serial. Reject ambiguous
-  matches rather than risk cycling the wrong display. Store aliases in local
+  IOMobileFramebufferShim records. Keep the original record when both
+  services agree on the UID, vendor and model and their serials match. If either
+  serial is missing, require exactly one online display of that vendor and model.
+  Conflicting serials or multiple records within a service remain ambiguous. Store aliases in local
   preferences and exclude them from diagnostic logs.
 - **Keep routing opt-in and separate from screen repair.** A user may want working
   audio without blanking a screen. Before switching, require a silent output and a

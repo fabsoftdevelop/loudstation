@@ -481,19 +481,26 @@ private func panels(in serviceClass: String) -> [(uid: String, identity: PanelId
 
 typealias PanelRecord = (uid: String, identity: PanelIdentity)
 
-// Collapse only a one-to-one match with a known serial. Retaining conflicting
-// records lets panelLookup refuse an unsafe display cycle.
-func mergedPanels(primary: [PanelRecord], shims: [PanelRecord]) -> [PanelRecord] {
+// A missing serial is not a conflict. Preserve the original AppleCLCD2 record
+// only if the online display list resolves the incomplete pair unambiguously.
+func mergedPanels(primary: [PanelRecord], shims: [PanelRecord],
+                  uniqueOnlineModel: (PanelIdentity) -> Bool) -> [PanelRecord] {
     primary + shims.filter { shim in
         let matches = primary.filter { $0.uid == shim.uid }
-        guard matches.count == 1, shim.identity.serial != nil,
-              matches[0].identity == shim.identity else { return true }
-        return shims.filter { $0.uid == shim.uid }.count != 1
+        guard matches.count == 1, shims.filter({ $0.uid == shim.uid }).count == 1,
+              let original = matches.first?.identity,
+              original.vendor == shim.identity.vendor, original.model == shim.identity.model else { return true }
+        if let a = original.serial, let b = shim.identity.serial, a != 0, b != 0 {
+            return a != b
+        }
+        return !uniqueOnlineModel(original)
     }
 }
 
-func externalPanels() -> [PanelRecord] {
-    mergedPanels(primary: panels(in: "AppleCLCD2"), shims: panels(in: "IOMobileFramebufferShim"))
+func externalPanels(online: [CGDirectDisplayID]) -> [PanelRecord] {
+    mergedPanels(primary: panels(in: "AppleCLCD2"), shims: panels(in: "IOMobileFramebufferShim")) { identity in
+        online.filter { CGDisplayVendorNumber($0) == identity.vendor && CGDisplayModelNumber($0) == identity.model }.count == 1
+    }
 }
 
 // Two identical monitors from the same production week can share an IOMFBUUID, so more than
@@ -502,10 +509,6 @@ func panelLookup(forAudioUID audioUID: String, in panels: [(uid: String, identit
     let matches = panels.filter { $0.uid == audioUID }
     if matches.count > 1 { return .ambiguous }
     return matches.first.map { .found($0.identity) } ?? .notFound
-}
-
-func panelLookup(forAudioUID audioUID: String) -> PanelLookup {
-    panelLookup(forAudioUID: audioUID, in: externalPanels())
 }
 
 func matches(_ display: CGDirectDisplayID, _ identity: PanelIdentity) -> Bool {
@@ -521,7 +524,7 @@ func physicalActiveDisplays() -> [CGDirectDisplayID] {
     CGGetActiveDisplayList(0, nil, &count)
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
     CGGetActiveDisplayList(count, &ids, &count)
-    let panels = externalPanels().map(\.identity)
+    let panels = externalPanels(online: onlineDisplays()).map(\.identity)
     return ids.prefix(Int(count)).filter { display in
         CGDisplayIsBuiltin(display) != 0 || panels.contains { matches(display, $0) }
     }
@@ -549,7 +552,8 @@ private let ambiguousLogged = OSAllocatedUnfairLock(initialState: Set<String>())
 
 func display(forAudioUID audioUID: String) -> CGDirectDisplayID? {
     let identity: PanelIdentity
-    switch panelLookup(forAudioUID: audioUID) {
+    let online = onlineDisplays()
+    switch panelLookup(forAudioUID: audioUID, in: externalPanels(online: online)) {
     case .found(let found):
         identity = found
     case .ambiguous:
@@ -561,7 +565,7 @@ func display(forAudioUID audioUID: String) -> CGDirectDisplayID? {
         guard let parsed = identityFromUID(audioUID) else { return nil }
         identity = parsed
     }
-    var matches = onlineDisplays().filter { CGDisplayVendorNumber($0) == identity.vendor && CGDisplayModelNumber($0) == identity.model }
+    var matches = online.filter { CGDisplayVendorNumber($0) == identity.vendor && CGDisplayModelNumber($0) == identity.model }
     if matches.count > 1, let serial = identity.serial {
         matches = matches.filter { CGDisplaySerialNumber($0) == serial }
     }

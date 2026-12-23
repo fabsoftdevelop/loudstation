@@ -96,14 +96,32 @@ expect(isAmbiguous(panelLookup(forAudioUID: firstPanel.uid, in: [firstPanel, fir
 expect(isNotFound(panelLookup(forAudioUID: "unmatched", in: [firstPanel])),
        "an unmatched framebuffer UID remains not found")
 
+section("Framebuffer compatibility")
 let conflict = (uid: firstPanel.uid, identity: secondPanel.identity)
-let uncertain = (uid: firstPanel.uid, identity: PanelIdentity(vendor: 1, model: 2, serial: nil))
-expectEqual(mergedPanels(primary: [firstPanel], shims: [firstPanel]).count, 1, "collapse a verified mirror")
-expectEqual(mergedPanels(primary: [firstPanel], shims: [secondPanel]).count, 2, "keep shim-only outputs")
-expectEqual(mergedPanels(primary: [uncertain], shims: [uncertain]).count, 2, "missing serial cannot prove identity")
-expectEqual(mergedPanels(primary: [firstPanel], shims: [firstPanel, firstPanel]).count, 3, "keep duplicate shim records")
-expect(isAmbiguous(panelLookup(forAudioUID: firstPanel.uid, in: mergedPanels(primary: [firstPanel], shims: [conflict]))),
-       "conflicting serials across registry classes must block cycling")
+let partial = (uid: firstPanel.uid, identity: PanelIdentity(vendor: 0x10AC, model: 0xA272, serial: nil))
+func lookup(_ primary: [PanelRecord], _ shims: [PanelRecord], online: Int = 1) -> PanelLookup {
+    let records = mergedPanels(primary: primary, shims: shims) { _ in online == 1 }
+    return panelLookup(forAudioUID: firstPanel.uid, in: records)
+}
+func foundPanel(_ result: PanelLookup) -> PanelIdentity? {
+    if case .found(let identity) = result { return identity }
+    return nil
+}
+expect(foundPanel(lookup([firstPanel], [])) == firstPanel.identity, "primary only")
+expect(foundPanel(lookup([firstPanel], [secondPanel])) == firstPanel.identity, "unrelated shim")
+expect(foundPanel(lookup([firstPanel], [firstPanel], online: 2)) == firstPanel.identity, "verified mirror")
+expect(foundPanel(lookup([partial], [partial])) == partial.identity, "no serial and one online candidate")
+expect(foundPanel(lookup([partial], [firstPanel])) == partial.identity, "only shim has a serial")
+expect(foundPanel(lookup([firstPanel], [partial])) == firstPanel.identity, "only primary has a serial")
+expect(isAmbiguous(lookup([firstPanel], [conflict])), "conflicting serials block cycling")
+expect(foundPanel(lookup([], [firstPanel])) == firstPanel.identity, "shim only")
+expect(isNotFound(lookup([], [])), "missing records allow the original UID fallback")
+expect(isAmbiguous(lookup([firstPanel], [partial], online: 2)), "incomplete records cannot disambiguate identical displays")
+expect(isAmbiguous(lookup([partial], [partial], online: 0)), "no online match is not proof of identity")
+expect(isAmbiguous(lookup([firstPanel], [firstPanel, firstPanel])), "duplicate shim records")
+expect(isAmbiguous(lookup([firstPanel, firstPanel], [firstPanel])), "duplicate primary records")
+let otherModel = (uid: firstPanel.uid, identity: PanelIdentity(vendor: 0x10AC, model: 1, serial: nil))
+expect(isAmbiguous(lookup([partial], [otherModel])), "conflicting models block cycling")
 
 // MARK: Probing
 
