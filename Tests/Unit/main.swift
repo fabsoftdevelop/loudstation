@@ -442,5 +442,12 @@ expect(schedule.isDue(lastChecked: checkedAt, now: checkedAt.addingTimeInterval(
 expect(!schedule.isDue(lastChecked: checkedAt.addingTimeInterval(30 * 60), now: checkedAt), "a small clock difference is not due")
 expect(schedule.isDue(lastChecked: checkedAt.addingTimeInterval(3 * 24 * 3600), now: checkedAt), "a last check in the future (clock set back) is due")
 
+section("Local display aliases")
+let aliases = ["a": "Desk", "b": "Side"]
+expect(displayLabel("Monitor", uid: "b", aliases: aliases) == "Monitor — Side", "alias follows the output UID")
+expect(displayLabel("Monitor", uid: "a", aliases: aliases) == "Monitor — Desk", "identical models have independent aliases")
+expect(displayLabel("Monitor", uid: "c", aliases: aliases) == nil, "use stock labels when unset")
+expect(displayLabel("Monitor", uid: "a", aliases: ["a": " "]) == nil, "blank aliases reset the label")
+
 print("\nunit: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -974,3 +974,10 @@ func repair(_ dev: AudioObjectID, probeSeconds: Double, hold: Double, settle req
         return RepairOutcome(status: .stillStuck, message: L("outcome.unverified", devName), collateral: collateral)
     }
 }
+
+/// Returns a local menu label, or nil to use the standard display naming rules.
+func displayLabel(_ model: String, uid: String, aliases: [String: String]) -> String? {
+    guard let alias = aliases[uid]?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !alias.isEmpty else { return nil }
+    return "\(model) — \(alias)"
+}
